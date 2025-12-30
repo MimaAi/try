@@ -1,0 +1,150 @@
+name: Build Desktop Packages
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-web:
+    name: Build web UI
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Build web
+        run: npm run build --if-present
+
+      - name: Copy build to desktop resources
+        run: node utils/copy-build-to-desktop.js
+
+      - name: Upload web build for downstream
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-build
+          path: build/
+
+  build-java-linux:
+    name: Build Java package (Linux x64)
+    needs: build-web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Java (Temurin 17)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'maven'
+
+      - name: Restore web build
+        uses: actions/download-artifact@v4
+        with:
+          name: web-build
+
+      - name: Build Maven package
+        run: |
+          cd desktop-java
+          mvn -U -DskipTests clean package -B
+
+      - name: Run jpackage (app-image)
+        run: |
+          cd desktop-java
+          chmod +x scripts/package-jpackage.sh || true
+          ./scripts/package-jpackage.sh local || true
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-linux-x64
+          path: |
+            desktop-java/target/
+            desktop-java/AutomaDesktop*
+
+  build-java-windows:
+    name: Build Java package (Windows x64)
+    needs: build-web
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Java (Temurin 17)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          architecture: x64
+          cache: 'maven'
+
+      - name: Restore web build
+        uses: actions/download-artifact@v4
+        with:
+          name: web-build
+
+      - name: Build Maven package
+        run: |
+          cd desktop-java
+          mvn -U -DskipTests clean package -B
+
+      - name: Run jpackage (Windows)
+        shell: bash
+        run: |
+          cd desktop-java
+          ./scripts/package-jpackage.sh windows-32 || echo "See README: Windows 32-bit build may require a 32-bit JDK or self-hosted runner"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-windows-x64
+          path: |
+            desktop-java/target/
+            desktop-java/AutomaDesktop*
+
+  build-java-arm64:
+    name: Build Java package (Linux arm64) - self-hosted
+    needs: build-web
+    runs-on: [self-hosted, linux, arm64]
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Java (Temurin 17 aarch64)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          architecture: aarch64
+          cache: 'maven'
+
+      - name: Restore web build
+        uses: actions/download-artifact@v4
+        with:
+          name: web-build
+
+      - name: Build Maven package
+        run: |
+          cd desktop-java
+          mvn -U -DskipTests clean package -B
+
+      - name: Run jpackage (linux-arm64)
+        run: |
+          cd desktop-java
+          chmod +x scripts/package-jpackage.sh || true
+          ./scripts/package-jpackage.sh linux-arm64 || true
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-linux-arm64
+          path: |
+            desktop-java/target/
+            desktop-java/AutomaDesktop*
